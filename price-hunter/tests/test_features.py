@@ -101,3 +101,41 @@ def test_unavailable_text_detected_even_when_price_is_shown():
             "Sorry, this product is unavailable for International Delivery</body></html>")
     assert extract.text_says_unavailable(extract.parse_page(page)["text"])
     assert not extract.text_says_unavailable("Add to bag. In stock. Free delivery to Saudi Arabia")
+
+
+CHOPARD_TEXT = ("ICE CUBE BALLPOINT PEN brushed bronze-toned & silver-toned metal Ref. Number: 95013-0574 "
+                "Also available in Variations brushed black-toned & silver-toned metal SAR 3,640.00 SAR 3,740.00 "
+                "brushed & polished black-toned metal SAR 4,610.00 SAR 3,640.00 ICE CUBE BALLPOINT PEN "
+                "brushed bronze-toned & silver-toned metal 95013-0574 SAR 3,640.00 Boutique availability "
+                "95013-0574 SAR 3,640.00 Orders over $100 ship free")
+
+
+def test_text_price_is_anchored_to_the_reference_code():
+    o = extract.text_price(CHOPARD_TEXT, sku="95013-0574")
+    assert o and o["price"] == 3640 and o["currency"] == "SAR" and o["via"] == "text"
+    for t, cur, v in (("95013-0574 $855 x", "USD", 855), ("95013-0574 £ 605.00", "GBP", 605),
+                      ("95013-0574 AED 3,250.00", "AED", 3250), ("95013-0574 1.060,00 EUR", "EUR", 1060)):
+        o = extract.text_price(t, sku="95013-0574")
+        assert (o["currency"], o["price"]) == (cur, v)
+    assert extract.text_price("Orders over $100 ship free. Gift card $50", sku="95013-0574") is None   # never guess
+    assert extract.text_price("Chopard pen Ice Cube $855", title="Chopard pen Ice Cube | Brand")["price"] == 855
+    assert extract.text_price("x $5", sku="95013-0574", url="https://s.com/en-ca/p")  is None
+
+
+def test_page_with_only_text_price_becomes_an_offer():
+    html = f"<html><head><title>ICE CUBE BALLPOINT PEN | Chopard® 95013-0574</title></head><body>{CHOPARD_TEXT}</body></html>"
+    info = extract.parse_page(html, "https://www.chopard.com/en-sa/ballpoint-pen/95013-0574.html", hint="95013-0574")
+    assert info["offers"] and info["offers"][0]["price"] == 3640
+
+
+def test_no_results_is_not_counted_as_a_failure(monkeypatch):
+    class F:
+        def text(self, q, region=None, max_results=5, backend="auto"):
+            raise Exception("No results found.")
+    mod = types.ModuleType("ddgs"); mod.DDGS = F
+    monkeypatch.setitem(sys.modules, "ddgs", mod)
+    monkeypatch.setattr(search, "PAUSE", 0)
+    monkeypatch.setattr(search, "RETAIL_SITES", [])
+    trail = []
+    search.find_candidates(Product(brand="X", name="Y pen", sku="95013-0574"), regions=[("us-en", "US")], trail=trail)
+    assert not any("failed" in t for t in trail)

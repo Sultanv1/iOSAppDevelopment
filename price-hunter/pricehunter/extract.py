@@ -96,7 +96,66 @@ def _meta(soup, *keys):
     return ""
 
 
-def parse_page(html, url=""):
+CUR_CODES = "SAR|AED|USD|EUR|GBP|CAD|AUD|CHF|JPY|HKD|TRY|QAR|KWD|BHD|OMR|SGD|CNY|KRW"
+PRICE_RE = re.compile(
+    rf"(?:\b(?P<c1>{CUR_CODES})\s?(?P<a1>\d[\d.,]*\d|\d)|(?P<s2>[$€£¥])\s?(?P<a2>\d[\d.,]*\d|\d)"
+    rf"|(?<![\w.,-])(?P<a3>\d[\d.,]*\d)\s?(?P<c3>{CUR_CODES})\b)")
+SYMBOL_CUR = {"€": "EUR", "£": "GBP", "¥": "JPY", "$": "USD"}
+
+
+def _price_hits(text):
+    for m in PRICE_RE.finditer(text):
+        if m.group("c1"):
+            cur, amt = m.group("c1"), m.group("a1")
+        elif m.group("s2"):
+            cur, amt = SYMBOL_CUR[m.group("s2")], m.group("a2")
+        else:
+            cur, amt = m.group("c3"), m.group("a3")
+        v = _num(amt)
+        if v and v > 0:
+            yield m.start(), cur, v
+
+
+def text_price(text, sku="", title="", url=""):
+    """Price shown as plain page text ('SAR 3,640.00', '$855', '£ 605.00') when there is no structured data.
+    Only trusted when anchored: right after the reference code (most frequent such price wins) or after the
+    product title. Never guesses an unanchored number (shipping thresholds, gift-card prices...)."""
+    from collections import Counter
+    hits = list(_price_hits(text))
+    if not hits:
+        return None
+    pick = None
+    if sku and len(sku) >= 5:
+        near = []
+        for sm in re.finditer(re.escape(sku), text):
+            for pos, cur, v in hits:
+                if sm.end() <= pos <= sm.end() + 40:
+                    near.append((cur, v))
+                    break
+        if near:
+            pick = Counter(near).most_common(1)[0][0]
+    if pick is None and title:
+        t = re.split(r"\s[|–—]\s", title)[0].strip()[:60]
+        i = text.lower().find(t.lower()) if len(t) >= 6 else -1
+        if i >= 0:
+            for pos, cur, v in hits:
+                if i <= pos <= i + 250:
+                    pick = (cur, v)
+                    break
+    if pick is None:
+        return None
+    cur, v = pick
+    u = url.lower()
+    if cur == "USD" and (re.search(r"[-/]ca[/-]|\.ca/", u)):
+        cur = "CAD"
+    elif cur == "USD" and re.search(r"[-/]au[/-]|\.com\.au", u):
+        cur = "AUD"
+    elif cur == "USD" and re.search(r"[-/]hk[/-]|\.com\.hk", u):
+        cur = "HKD"
+    return {"price": v, "currency": cur, "availability": "", "condition": "", "via": "text"}
+
+
+def parse_page(html, url="", hint=""):
     """Return dict: title, brand, sku, gtin, offers[], page_text (for id matching)."""
     soup = BeautifulSoup(html, "html.parser")
     prods = jsonld_products(soup)
@@ -132,6 +191,10 @@ def parse_page(html, url=""):
     info["brand"] = info["brand"] or _meta(soup, "product:brand", "og:brand")
     info["image"] = info["image"] or _meta(soup, "og:image")
     info["text"] = soup.get_text(" ", strip=True)[:200000]
+    if not info["offers"]:
+        o = text_price(info["text"], hint or info["sku"], info["title"], url)
+        if o:
+            info["offers"].append(o)
     return info
 
 

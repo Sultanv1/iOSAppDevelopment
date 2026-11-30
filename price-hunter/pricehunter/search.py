@@ -94,6 +94,8 @@ def _search(DDGS, q, region, max_results, trail, label):
                 cache.set(key, hits)
             return hits, False
         except Exception as e:
+            if "no results" in str(e).lower():     # an empty answer, not a block: don't rotate or back off
+                return [], False
             last = e
             time.sleep(PAUSE * (n + 1))
     if trail is not None:

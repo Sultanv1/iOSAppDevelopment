@@ -70,6 +70,7 @@ def _saving(x, ref, strict=False):
 
 NOTE_AR = {
     "reference code": "رقم الموديل ما ظهر في الصفحة، تأكد أنه نفس المنتج بالضبط",
+    "price read from": "السعر مقروء من نص الصفحة، تأكد منه عند الدفع",
     "same shop, another region": "نفس المتجر لمنطقة ثانية: غالبًا يشحن لمنطقته فقط، والضمان قد يختلف",
 }
 
@@ -194,6 +195,10 @@ def render_html(res, prev=None):
         if s.get("search_failed", 0) >= 3:
             hint = (f'<p>محرك البحث نفسه انحظر مؤقتًا ({s["search_failed"]} عملية بحث فشلت). غالبًا بسبب كثرة '
                     "المحاولات المتتالية. انتظر 10 دقائق وجرّب مرة وحدة بس.</p>")
+        elif (s.get("blocked") or s.get("nojs")) and s.get("browser_used"):
+            hint = (f'<p>{s.get("blocked", 0)} صفحة رفضت الأداة و{s.get("nojs", 0)} صفحة ما قدرت أقرأ سعرها، '
+                    "حتى بالمتصفح الكامل. هذي مواقع حمايتها قوية: افتح الصفحة بنفسك، أو أرسل الرابط لـ Claude في "
+                    "المحادثة ويقرأه بـ TinyFish.</p>")
         elif s.get("blocked") or s.get("nojs"):
             hint = (f'<p>{s.get("blocked", 0)} صفحة رفضت الأداة و{s.get("nojs", 0)} صفحة تعرض السعر '
                     "بجافاسكربت. جرّب خيار «متصفح كامل» في الخيارات المتقدمة.</p>")

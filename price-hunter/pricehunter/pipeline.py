@@ -151,7 +151,7 @@ def _trust(domain, brand):
 def _listing(product, url, region, html):
     """Build a Listing from page HTML, or (None, reason)."""
     dom = search.domain_of(url)
-    info = extract.parse_page(html, url)
+    info = extract.parse_page(html, url, hint=product.sku)
     o = extract.best_offer(info["offers"])
     if not o:
         return None, f"{dom}: no machine-readable price (JS-rendered or no markup)"
@@ -159,10 +159,12 @@ def _listing(product, url, region, html):
     stock = extract.stock_of(o)
     if stock is not True and extract.text_says_unavailable(info["text"][:8000]):
         stock = False                      # price shown, but the page says unavailable / not deliverable
-    return Listing(url=url, domain=dom, title=info["title"][:140], price=o["price"],
-                   currency=o["currency"], condition=extract.condition_of(o, info["title"], url),
-                   in_stock=stock, match=kind, score=score, region=region,
-                   trust=_trust(dom, product.brand)), None
+    L = Listing(url=url, domain=dom, title=info["title"][:140], price=o["price"],
+                currency=o["currency"], condition=extract.condition_of(o, info["title"], url),
+                in_stock=stock, match=kind, score=score, region=region, trust=_trust(dom, product.brand))
+    if o.get("via") == "text":
+        L.notes.append("price read from the page text; confirm it at checkout")
+    return L, None
 
 
 def _probe(args):
@@ -299,8 +301,9 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
     kept.sort(key=lambda x: x.landed_sar)
     log(f"{len(kept)} usable offer(s) after filtering")
     stats = {"checked": len(cands),
-             "blocked": sum("blocked/unavailable" in t for t in trail),
-             "nojs": sum("no machine-readable" in t for t in trail),
+             "blocked": sum("blocked/unavailable" in t and "browser" not in t for t in trail),
+             "nojs": sum("no machine-readable" in t and "browser" not in t for t in trail),
+             "browser_used": bool(browser and retry),
              "search_failed": sum("failed on all engines" in t for t in trail),
              "has_code": bool(find_codes(product.sku, product.name))}
     return Result(product, kept, trail, ref_sar, stats)
