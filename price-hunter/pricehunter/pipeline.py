@@ -1,4 +1,5 @@
 import re
+import statistics
 from concurrent.futures import ThreadPoolExecutor
 
 from . import extract, fx, search
@@ -15,6 +16,12 @@ RETAILERS = ("farfetch", "mytheresa", "net-a-porter", "ssense", "matchesfashion"
 STOP = {"the", "a", "of", "and", "for", "with", "bag", "new", "buy", "women", "men", "in",
         "by", "shop", "online", "official", "store", "sale"}
 MIN_SCORE = 0.5
+# Words that name a *different product* when they differ (a "tote" is not a "shoulder bag").
+CONFLICT_GROUPS = [
+    {"shoulder", "tote", "clutch", "crossbody", "backpack", "wallet", "pouch", "bucket",
+     "hobo", "satchel", "belt", "cardholder", "briefcase", "duffle", "messenger"},
+    {"nano", "micro", "mini", "small", "medium", "large", "maxi", "xl"},
+]
 
 
 def _tokens(s):
@@ -23,6 +30,14 @@ def _tokens(s):
 
 def _digits(s):
     return re.sub(r"\D", "", s or "")
+
+
+def _conflicts(want, got):
+    for g in CONFLICT_GROUPS:
+        w, o = want & g, got & g
+        if w and o and not (w & o):
+            return True
+    return False
 
 
 def _match(product, info, url):
@@ -37,6 +52,8 @@ def _match(product, info, url):
     got = _tokens(info["title"] + " " + url)
     if not want:
         return "name", 0.0
+    if _conflicts(want, got):
+        return "name", 0.0
     return "name", len(want & got) / len(want)
 
 
@@ -50,28 +67,35 @@ def _trust(domain, brand):
     return "unverified"
 
 
+def _listing(product, url, region, html):
+    """Build a Listing from page HTML, or (None, reason)."""
+    dom = search.domain_of(url)
+    info = extract.parse_page(html, url)
+    o = extract.best_offer(info["offers"])
+    if not o:
+        return None, f"{dom}: no machine-readable price (JS-rendered or no markup)"
+    kind, score = _match(product, info, url)
+    return Listing(url=url, domain=dom, title=info["title"][:140], price=o["price"],
+                   currency=o["currency"], condition=extract.condition_of(o, info["title"], url),
+                   in_stock=extract.stock_of(o), match=kind, score=score, region=region,
+                   trust=_trust(dom, product.brand)), None
+
+
 def _probe(args):
+    """Static fetch. Returns (listing, error, needs_browser)."""
     product, url, region = args
     dom = search.domain_of(url)
     try:
         status, html = fetch(url)
     except Exception as e:
-        return dom, None, f"{dom}: unreachable ({type(e).__name__})"
+        return None, f"{dom}: unreachable ({type(e).__name__})", False
     if status >= 400:
-        return dom, None, f"{dom}: blocked/unavailable (HTTP {status})"
-    info = extract.parse_page(html, url)
-    o = extract.best_offer(info["offers"])
-    if not o:
-        return dom, None, f"{dom}: no machine-readable price (JS-rendered or no markup)"
-    kind, score = _match(product, info, url)
-    L = Listing(url=url, domain=dom, title=info["title"][:140], price=o["price"],
-                currency=o["currency"], condition=extract.condition_of(o, info["title"], url),
-                in_stock=extract.stock_of(o), match=kind, score=score, region=region,
-                trust=_trust(dom, product.brand))
-    return dom, L, None
+        return None, f"{dom}: blocked/unavailable (HTTP {status})", status in (401, 403, 429)
+    L, err = _listing(product, url, region, html)
+    return L, err, L is None
 
 
-def run(url_or_query, cfg=None, regions=None, progress=print):
+def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, browser=False):
     cfg = cfg or Config()
     trail = []
     log = lambda m: (trail.append(m), progress(m))
@@ -93,9 +117,10 @@ def run(url_or_query, cfg=None, regions=None, progress=print):
         log("could not identify the product; give a clearer link or type its name/model")
         return Result(product, [], trail)
 
-    # 2. reference price in SAR
-    ref_sar = None
-    if product.price and product.currency:
+    # 2. reference price in SAR (given by the user, else read from the source page)
+    if ref_sar:
+        log(f"reference price (given): {ref_sar:,.0f} SAR")
+    elif product.price and product.currency:
         try:
             r, src = fx.rate_to_sar(product.currency)
             ref_sar = product.price * r
@@ -103,17 +128,39 @@ def run(url_or_query, cfg=None, regions=None, progress=print):
         except RuntimeError as e:
             log(f"reference price FX failed: {e}")
 
-    # 3. search + probe
+    # 3. search + probe (static first, real browser only for pages that need it)
     cands = search.find_candidates(product, regions=regions, trail=trail)
-    log(f"{len(cands)} candidate pages to check")
+    log(f"{len(cands)} relevant candidate pages to check")
     with ThreadPoolExecutor(8) as ex:
         probed = list(ex.map(_probe, [(product, u, r) for u, r in cands]))
-    listings = []
-    for dom, L, err in probed:
-        if err:
-            trail.append(err)
-        elif L:
+    listings, retry = [], []
+    for (u, r), (L, err, need) in zip(cands, probed):
+        if L:
             listings.append(L)
+        else:
+            trail.append(err)
+            if need:
+                retry.append((u, r))
+    if retry and browser:
+        log(f"opening a real browser for {len(retry)} page(s) that need JavaScript or blocked the quick fetch")
+        try:
+            from .render import Renderer
+            with Renderer() as rd:
+                for u, r in retry:
+                    try:
+                        status, html = rd.get(u)
+                        L, err = _listing(product, u, r, html) if status < 400 else (None, f"HTTP {status}")
+                    except Exception as e:
+                        L, err = None, f"{type(e).__name__}"
+                    trail.append(f"{search.domain_of(u)}: browser " + ("OK" if L else f"failed ({err})"))
+                    if L:
+                        listings.append(L)
+        except ImportError:
+            log("browser mode needs: pip install playwright && playwright install chromium")
+        except Exception as e:
+            log(f"browser mode failed to start ({type(e).__name__}: {str(e)[:80]})")
+    elif retry:
+        log(f"{len(retry)} page(s) were blocked or need JavaScript; re-run with --browser to try them")
 
     # 4. filter, convert, landed cost
     kept = []
@@ -143,6 +190,11 @@ def run(url_or_query, cfg=None, regions=None, progress=print):
         if L.trust == "unverified":
             L.notes.append("unknown seller; verify authenticity")
         kept.append(L)
+    if len(kept) >= 3:
+        med = statistics.median(x.price_sar for x in kept)
+        for L in kept:
+            if L.price_sar < 0.5 * med:
+                L.notes.append("⚠️ far below the other offers: likely a different item, stale price or a scam")
     kept.sort(key=lambda x: x.landed_sar)
     log(f"{len(kept)} usable offer(s) after filtering")
     return Result(product, kept, trail, ref_sar)

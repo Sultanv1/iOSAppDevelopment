@@ -14,7 +14,9 @@ input[type=text]{{width:100%;padding:12px;font-size:16px;box-sizing:border-box}}
 button{{padding:12px 20px;font-size:16px;margin-top:8px}}pre{{white-space:pre-wrap;background:#f6f6f6;padding:12px;border-radius:8px}}</style></head>
 <body><h2>🛍️ صائد الأسعار</h2>
 <form method="post"><input type="text" name="q" placeholder="الصق رابط المنتج أو اسمه/موديله" value="{q}" required>
+<input type="text" name="ref" placeholder="سعره عندنا بالريال (اختياري) مثال: 20000" value="{ref}" inputmode="numeric" style="margin-top:8px">
 <label><input type="checkbox" name="tf" {tf}> افترض خصم ضريبة البلد الأجنبي (Tax Free)</label><br>
+<label><input type="checkbox" name="br" {br}> متصفح كامل للمواقع المحظورة (أبطأ، يحتاج playwright)</label><br>
 <button>ابحث</button></form>{out}</body></html>"""
 
 
@@ -28,16 +30,19 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
-        self._send(PAGE.format(q="", tf="", out=""))
+        self._send(PAGE.format(q="", tf="", br="", ref="", out=""))
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         form = parse_qs(self.rfile.read(n).decode("utf-8"))
         q = form.get("q", [""])[0].strip()
-        tf = "tf" in form
-        res = pipeline.run(q, Config(tax_free=tf), progress=lambda m: None)
+        tf, br = "tf" in form, "br" in form
+        ref_raw = form.get("ref", [""])[0].strip().replace(",", "")
+        ref = float(ref_raw) if ref_raw.replace(".", "", 1).isdigit() else None
+        res = pipeline.run(q, Config(tax_free=tf), progress=lambda m: None, ref_sar=ref, browser=br)
         md = report.render(res)
-        self._send(PAGE.format(q=html.escape(q, quote=True), tf="checked" if tf else "",
+        self._send(PAGE.format(q=html.escape(q, quote=True), tf="checked" if tf else "", br="checked" if br else "",
+                               ref=html.escape(ref_raw, quote=True),
                                out=f"<pre>{html.escape(md)}</pre>"))
 
 

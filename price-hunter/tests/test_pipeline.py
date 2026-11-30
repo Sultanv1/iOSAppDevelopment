@@ -98,3 +98,64 @@ def test_search_rotates_engines_and_survives_failures(monkeypatch):
     from pricehunter.models import Product
     out = search.find_candidates(Product(name="Bag", brand="X"), regions=[("us-en", "US")], trail=trail)
     assert out and "brave" in calls                       # fell back after 'auto' failed
+
+
+def test_tote_is_not_shoulder_bag_and_size_conflict():
+    from pricehunter.models import Product
+    p = Product(brand="Bottega Veneta", name="Parachute small Intrecciato leather shoulder bag")
+    tote = {"title": "Parachute small Intrecciato leather tote bag", "text": "", "gtin": ""}
+    assert pipeline._match(p, tote, "https://x/parachute-small-tote")[1] == 0.0
+    big = {"title": "Bottega Veneta Parachute large Intrecciato leather shoulder bag", "text": "", "gtin": ""}
+    assert pipeline._match(p, big, "https://x/a")[1] == 0.0
+    ok = {"title": "Bottega Veneta Parachute small Intrecciato leather shoulder bag", "text": "", "gtin": ""}
+    assert pipeline._match(p, ok, "https://x/a")[1] > 0.9
+
+
+def test_search_prefilter_and_aggregator_blocklist():
+    from pricehunter.models import Product
+    p = Product(brand="Bottega Veneta", name="Parachute small Intrecciato leather shoulder bag")
+    assert search.blocked("https://www.lyst.com/bags/x") and search.blocked("https://stackoverflow.com/q")
+    assert search.relevant(p, {"title": "Bottega Veneta Parachute shoulder bag", "body": "", "href": "https://a.com"})
+    assert not search.relevant(p, {"title": "How to fix Excel", "body": "spreadsheet", "href": "https://a.com"})
+
+
+def test_outlier_warning_and_user_reference(monkeypatch):
+    prices = {"https://a.example/p": 5000, "https://b.example/p": 5200, "https://c.example/p": 1000}
+    html = lambda pr: page("Gucci GG Marmont Mini Bag", pr, "SAR")
+    monkeypatch.setattr(pipeline, "fetch", lambda u, timeout=12: (200, html(prices[u])))
+    monkeypatch.setattr(fx, "rate_to_sar", lambda c: (1.0, "t"))
+    monkeypatch.setattr(search, "find_candidates", lambda p, regions=None, trail=None: [(u, "T") for u in prices])
+    res = pipeline.run("Gucci GG Marmont Mini Bag", progress=lambda m: None, ref_sar=20000)
+    assert res.reference_sar == 20000
+    cheap = [l for l in res.listings if l.price_sar == 1000][0]
+    assert any("far below" in n for n in cheap.notes)
+
+
+def test_browser_fallback_renders_js_price(monkeypatch):
+    import os, threading, http.server, functools, tempfile, pytest
+    pytest.importorskip("playwright")
+    exe = os.environ.get("PH_CHROME") or "/opt/pw-browsers/chromium"
+    if not os.path.exists(exe):
+        pytest.skip("no chromium available")
+    d = tempfile.mkdtemp()
+    open(os.path.join(d, "p.html"), "w").write(
+        '<html><title>Gucci GG Marmont Mini Bag</title><body>loading</body><script>'
+        'var s=document.createElement("script");s.type="application/ld+json";'
+        's.text=JSON.stringify({"@type":"Product","name":"Gucci GG Marmont Mini Bag","sku":"GG-123456",'
+        '"offers":{"price":String(7*100),"priceCurrency":["G","B","P"].join(""),"availability":"InStock","itemCondition":"NewCondition"}});'
+        'document.head.appendChild(s);</script></html>')
+    h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=d)
+    srv = http.server.HTTPServer(("127.0.0.1", 0), h)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}/p.html"
+    monkeypatch.setenv("PH_CHROME", exe)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setattr(fx, "rate_to_sar", lambda c: (RATES[c], "t"))
+    monkeypatch.setattr(search, "find_candidates", lambda p, regions=None, trail=None: [(url, "T")])
+    # static fetch must NOT see the JS price; browser mode must
+    import requests
+    monkeypatch.setattr(pipeline, "fetch", lambda u, timeout=12: (200, requests.get(u, proxies={"http": None, "https": None}).text))
+    off = pipeline.run("Gucci GG Marmont Mini Bag", progress=lambda m: None, browser=False)
+    on = pipeline.run("Gucci GG Marmont Mini Bag", progress=lambda m: None, browser=True)
+    srv.shutdown()
+    assert off.listings == [] and len(on.listings) == 1 and on.listings[0].currency == "GBP"

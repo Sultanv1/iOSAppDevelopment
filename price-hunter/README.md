@@ -24,3 +24,8 @@
 - بحث DuckDuckGo المجاني قد يتأخر أو يحدّ الطلبات؛ الدقة أقل من خدمات مدفوعة.
 - الأداة لا تضمن أصالة البائع؛ العلامة «غير موثّق» تعني تحقق بنفسك.
 - بعض المتاجر تخصم ضريبة بلدها للتصدير (Tax Free) وبعضها لا؛ استخدم `--tax-free` للتقدير المتفائل.
+
+## وضع المتصفح الكامل (للمواقع المحظورة أو اللي تعرض السعر بجافاسكربت)
+    pip install playwright && playwright install chromium
+    python -m pricehunter "Bottega Veneta Parachute small Intrecciato leather shoulder bag" --browser --ref-sar 20000
+في الواجهة: فعّل خيار «متصفح كامل». أبطأ، ولا يضمن تجاوز كل أنظمة الحماية.

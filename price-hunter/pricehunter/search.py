@@ -11,6 +11,10 @@ BLOCKED = (
     "alibaba.", "temu.", "dhgate.", "wish.com", "pinterest.", "facebook.", "instagram.",
     "youtube.", "reddit.", "tiktok.", "wikipedia.", "quora.", "grailed.", "stockx.",
     "goat.com", "etsy.", "olx.", "haraj.", "carousell.",
+    # price aggregators (not sellers) and unrelated sites that leak in from fallback engines
+    "lyst.", "shopstyle.", "pricerunner.", "idealo.", "kelkoo.", "google.", "bing.",
+    "zhihu.", "stackoverflow.", "economictimes.", "marieclaire.", "der3.", "baidu.",
+    "twitter.", "x.com", "linkedin.", "medium.com", "blogspot.", "wordpress.",
 )
 ALL_REGIONS = [("us-en", "US"), ("uk-en", "UK"), ("de-de", "DE"), ("fr-fr", "FR"),
                ("it-it", "IT"), ("es-es", "ES"), ("xa-ar", "Arabia"), ("jp-jp", "JP"),
@@ -30,6 +34,22 @@ PAUSE = 1.5                              # seconds between searches (+ jitter)
 def domain_of(url):
     d = urlparse(url).netloc.lower()
     return d[4:] if d.startswith("www.") else d
+
+
+STOPW = {"the", "a", "of", "and", "for", "with", "bag", "new", "buy", "in", "by", "site"}
+
+
+def _tok(s):
+    return {t for t in re.findall(r"[a-z0-9]+", (s or "").lower()) if t not in STOPW and len(t) > 1}
+
+
+def relevant(product, hit):
+    """Cheap pre-filter on the search hit (title+snippet+url) before we spend a fetch on it."""
+    want = _tok(f"{product.brand} {product.name}")
+    if not want:
+        return True
+    text = f"{hit.get('title', '')} {hit.get('body', '')} {hit.get('href', '')}"
+    return len(want & _tok(text)) / len(want) >= 0.4
 
 
 def blocked(url):
@@ -100,7 +120,7 @@ def find_candidates(product, regions=None, per_query=8, limit=60, trail=None):
         for h in hits:
             url = h.get("href") or h.get("url") or ""
             key = url.split("?")[0].rstrip("/")
-            if not url.startswith("http") or key in seen or blocked(url):
+            if not url.startswith("http") or key in seen or blocked(url) or not relevant(product, h):
                 continue
             seen.add(key)
             out.append((url, label))
