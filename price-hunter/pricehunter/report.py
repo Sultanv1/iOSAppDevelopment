@@ -85,6 +85,13 @@ def _card(x, res, best=False):
     bd = x.breakdown or {}
     rows = [("سعر المنتج", bd.get("item", x.price_sar)), ("الشحن (تقدير)", bd.get("shipping", 0)),
             ("الجمارك (تقدير)", bd.get("duty", 0)), ("الضريبة (تقدير)", bd.get("vat", 0))]
+    tf = ""
+    if x.landed_tf_sar and x.landed_tf_sar < x.landed_sar - 1:
+        extra = ""
+        if res.reference_sar and x.landed_tf_sar < res.reference_sar:
+            extra = f" · توفّر {_n(res.reference_sar - x.landed_tf_sar)} ريال"
+        tf = (f'<div class="sub tf">لو المتجر يخصم ضريبة بلده (Tax Free): <b>{_n(x.landed_tf_sar)} ريال</b>{extra}'
+              " · تأكد من الشرط عند الدفع</div>")
     det = "".join(f"<tr><td>{a}</td><td>{_n(b)} ريال</td></tr>" for a, b in rows)
     return f"""<article class="card{' best' if best else ''}">
   {'<div class="ribbon">الأفضل سعرًا</div>' if best else ''}
@@ -92,7 +99,7 @@ def _card(x, res, best=False):
   <div class="title">{_e(x.title)}</div>
   <div class="row price"><div><div class="big">{_n(x.landed_sar)} <small>ريال</small></div>
   <div class="sub">الواصل لك بعد الشحن والجمارك والضريبة (تقدير)</div>
-  <div class="sub">سعر المتجر: <bdi>{_n(x.price)} {_e(x.currency)}</bdi> ≈ <bdi>{_n(x.price_sar)}</bdi> ريال</div></div>
+  {tf}<div class="sub">سعر المتجر: <bdi>{_n(x.price)} {_e(x.currency)}</bdi> ≈ <bdi>{_n(x.price_sar)}</bdi> ريال</div></div>
   {_saving(x, res.reference_sar)}</div>
   <div class="chips">{_chips(x)}</div>
   <div class="row act"><a class="btn" href="{_e(x.url)}" target="_blank" rel="noopener">افتح صفحة المنتج ↗</a>

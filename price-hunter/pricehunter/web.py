@@ -59,7 +59,7 @@ details.adv label{display:block;margin:8px 0;color:var(--ink)}
 .badge.ok,.chip.ok{background:var(--accbg);color:var(--acc2)}.badge.warn,.chip.warn{background:var(--warnbg);color:var(--warn)}
 .chip.bad{background:var(--badbg);color:var(--bad)}
 .big{font-size:34px;font-weight:800;line-height:1.1;letter-spacing:-.5px}.big small{font-size:16px;font-weight:600;color:var(--mute)}
-.sub{font-size:13px;color:var(--mute);margin-top:4px}
+.sub{font-size:13px;color:var(--mute);margin-top:4px}.sub.tf{color:var(--acc2)}
 .save{font-weight:800;padding:8px 14px;border-radius:12px;font-size:15px}.save span{font-weight:500;font-size:13px}
 .save.good{background:var(--accbg);color:var(--acc2)}.save.bad{background:var(--badbg);color:var(--bad)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.chip{font-size:12.5px;padding:2px 10px;border-radius:999px;background:var(--bg);color:var(--mute)}

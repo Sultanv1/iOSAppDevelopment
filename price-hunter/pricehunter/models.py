@@ -29,6 +29,7 @@ class Listing:
     trust: str = "unverified"       # official | retailer | unverified
     price_sar: Optional[float] = None
     landed_sar: Optional[float] = None
+    landed_tf_sar: Optional[float] = None   # if the store deducts its local VAT for export
     breakdown: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
 

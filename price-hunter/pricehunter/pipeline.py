@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import extract, fx, search
 from .http import fetch
+import dataclasses
+
 from .landed import Config, landed_cost, region_of
 from .models import Listing, Product, Result
 
@@ -182,7 +184,10 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
             trail.append(f"{L.domain}: skipped (FX: {e})")
             continue
         L.price_sar = L.price * rate
-        L.landed_sar, L.breakdown = landed_cost(L.price_sar, region_of(L.domain, L.currency), cfg)
+        reg = region_of(L.domain, L.currency)
+        L.landed_sar, L.breakdown = landed_cost(L.price_sar, reg, cfg)
+        if reg in cfg.foreign_vat and not cfg.tax_free:
+            L.landed_tf_sar = landed_cost(L.price_sar, reg, dataclasses.replace(cfg, tax_free=True))[0]
         if L.condition == "unknown":
             L.notes.append("condition not stated; verify it's new")
         if L.in_stock is None:

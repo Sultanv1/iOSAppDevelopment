@@ -159,3 +159,14 @@ def test_browser_fallback_renders_js_price(monkeypatch):
     on = pipeline.run("Gucci GG Marmont Mini Bag", progress=lambda m: None, browser=True)
     srv.shutdown()
     assert off.listings == [] and len(on.listings) == 1 and on.listings[0].currency == "GBP"
+
+
+def test_tax_free_scenario_is_cheaper_and_calc_cli(capsys):
+    cfg = landed.Config()
+    base, _ = landed.landed_cost(3800 * 4.4, "EU", cfg)
+    tf, _ = landed.landed_cost(3800 * 4.4, "EU", landed.Config(tax_free=True))
+    assert tf < base * 0.9
+    from pricehunter import calc
+    calc.main(["3800", "EUR", "--region", "EU", "--rate", "4.4", "--ref-sar", "20000"])
+    out = capsys.readouterr().out
+    assert "Landed (store deducts" in out and "in your favour" in out
