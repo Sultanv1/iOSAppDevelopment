@@ -1,0 +1,74 @@
+import json
+
+from pricehunter import extract, fx, landed, pipeline, report, search
+
+
+def page(name, price, cur, cond="NewCondition", avail="InStock", sku="GG-123456", brand="Gucci"):
+    ld = {"@context": "https://schema.org", "@type": "Product", "name": name, "sku": sku,
+          "brand": {"@type": "Brand", "name": brand},
+          "offers": {"@type": "Offer", "price": price, "priceCurrency": cur,
+                     "itemCondition": f"https://schema.org/{cond}",
+                     "availability": f"https://schema.org/{avail}"}}
+    return f'<html><head><title>{name}</title><script type="application/ld+json">{json.dumps(ld)}</script></head><body>{name} {sku}</body></html>'
+
+
+PAGES = {
+    "https://www.gucci.com/sa/marmont": page("GG Marmont Mini Bag", "20000", "SAR"),
+    "https://shop.it/marmont": page("Gucci GG Marmont Mini Bag", "1.150,00", "EUR"),
+    "https://shop.uk/marmont": page("Gucci GG Marmont Mini Bag", 990, "GBP"),
+    "https://used.example/marmont": page("Gucci GG Marmont Mini Bag pre-owned", 500, "EUR", cond="UsedCondition"),
+    "https://sold.example/marmont": page("Gucci GG Marmont Mini Bag", 400, "EUR", avail="OutOfStock"),
+    "https://other.example/wallet": page("Louis Vuitton Wallet", 100, "EUR", sku="LV-9", brand="LV"),
+}
+RATES = {"SAR": 1.0, "EUR": 4.4, "GBP": 5.1}
+
+
+def setup(monkeypatch):
+    monkeypatch.setattr(pipeline, "fetch", lambda u, timeout=12: (200, PAGES[u]) if u in PAGES else (403, ""))
+    monkeypatch.setattr(fx, "rate_to_sar", lambda c: (RATES[c], "test"))
+    monkeypatch.setattr(search, "find_candidates", lambda p, regions=None, trail=None: [
+        (u, "T") for u in list(PAGES)[1:]] + [("https://blocked.example/x", "T")])
+
+
+def test_number_parsing():
+    assert extract._num("1.150,00") == 1150.0
+    assert extract._num("1,150.00") == 1150.0
+    assert extract._num("1150,5") == 1150.5
+    assert extract._num("1,150") == 1150.0
+
+
+def test_end_to_end_filters_and_ranks(monkeypatch):
+    setup(monkeypatch)
+    res = pipeline.run("https://www.gucci.com/sa/marmont", progress=lambda m: None)
+    assert res.reference_sar == 20000
+    doms = [l.domain for l in res.listings]
+    assert doms == ["shop.uk", "shop.it"]            # used, out-of-stock, other product, blocked dropped
+    uk, it = res.listings
+    assert round(uk.price_sar) == 5049 and round(it.price_sar) == 5060
+    assert uk.landed_sar < 20000 and uk.landed_sar < it.landed_sar
+    trail = "\n".join(res.trail)
+    for needle in ("used/pre-owned", "out of stock", "same product", "HTTP 403"):
+        assert needle in trail
+    md = report.render(res)
+    assert "shop.uk" in md and "رحلة البحث" in md
+
+
+def test_landed_cost_math():
+    cfg = landed.Config()
+    total, bd = landed.landed_cost(1000, "EU", cfg)
+    assert round(total, 2) == round((1000 + 150) * 1.05 * 1.15, 2)
+    assert landed.landed_cost(1000, "SA", cfg)[0] == 1000
+    tf, _ = landed.landed_cost(1200, "EU", landed.Config(tax_free=True))
+    assert tf < landed.landed_cost(1200, "EU", cfg)[0]
+
+
+def test_region_detection():
+    assert landed.region_of("shop.co.uk", "GBP") == "UK"
+    assert landed.region_of("example.com", "USD") == "US"
+    assert landed.region_of("store.ae", "AED") == "AE"
+
+
+def test_text_query_without_url(monkeypatch):
+    setup(monkeypatch)
+    res = pipeline.run("Gucci GG Marmont Mini Bag", progress=lambda m: None)
+    assert res.reference_sar is None and len(res.listings) == 2
