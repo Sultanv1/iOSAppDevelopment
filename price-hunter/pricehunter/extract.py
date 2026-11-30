@@ -120,6 +120,15 @@ def parse_page(html, url=""):
         if p is not None:
             info["offers"].append({"price": p, "currency": c.upper(), "availability": "",
                                    "condition": _meta(soup, "product:condition")})
+    if not info["offers"]:
+        m = re.search(r'"priceCurrency"\s*:\s*"([A-Z]{3})"[^{}]{0,200}?"price"\s*:\s*"?([\d.,]+)', html) \
+            or re.search(r'"price"\s*:\s*"?([\d.,]+)"?[^{}]{0,200}?"priceCurrency"\s*:\s*"([A-Z]{3})"', html)
+        if m:
+            a, b = m.groups()
+            cur, price = (a, b) if a.isalpha() else (b, a)
+            if _num(price) is not None:
+                info["offers"].append({"price": _num(price), "currency": cur, "availability": "",
+                                       "condition": ""})
     info["brand"] = info["brand"] or _meta(soup, "product:brand", "og:brand")
     info["image"] = info["image"] or _meta(soup, "og:image")
     info["text"] = soup.get_text(" ", strip=True)[:200000]

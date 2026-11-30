@@ -72,3 +72,29 @@ def test_text_query_without_url(monkeypatch):
     setup(monkeypatch)
     res = pipeline.run("Gucci GG Marmont Mini Bag", progress=lambda m: None)
     assert res.reference_sar is None and len(res.listings) == 2
+
+
+def test_script_json_price_fallback():
+    html = '<html><title>Bag</title><script>window.__D={"priceCurrency":"EUR","price":"1.290,00"}</script></html>'
+    info = extract.parse_page(html, "u")
+    assert info["offers"][0]["currency"] == "EUR" and info["offers"][0]["price"] == 1290.0
+
+
+def test_search_rotates_engines_and_survives_failures(monkeypatch):
+    import sys, types
+    calls = []
+
+    class FakeDDGS:
+        def text(self, q, region=None, max_results=5, backend="auto"):
+            calls.append(backend)
+            if backend == "auto":
+                raise RuntimeError("ratelimit")
+            return [{"href": f"https://shop-{region}.example/p"}]
+    mod = types.ModuleType("ddgs"); mod.DDGS = FakeDDGS
+    monkeypatch.setitem(sys.modules, "ddgs", mod)
+    monkeypatch.setattr(search, "PAUSE", 0)
+    monkeypatch.setattr(search, "RETAIL_SITES", [])
+    trail = []
+    from pricehunter.models import Product
+    out = search.find_candidates(Product(name="Bag", brand="X"), regions=[("us-en", "US")], trail=trail)
+    assert out and "brave" in calls                       # fell back after 'auto' failed

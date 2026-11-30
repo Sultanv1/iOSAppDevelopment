@@ -1,5 +1,7 @@
 """Find candidate shop pages across regions using free DuckDuckGo search (ddgs, no key)."""
+import random
 import re
+import time
 from urllib.parse import urlparse
 
 # Resale / second-hand / marketplaces: excluded because the goal is NEW items from shops.
@@ -10,9 +12,19 @@ BLOCKED = (
     "youtube.", "reddit.", "tiktok.", "wikipedia.", "quora.", "grailed.", "stockx.",
     "goat.com", "etsy.", "olx.", "haraj.", "carousell.",
 )
+ALL_REGIONS = [("us-en", "US"), ("uk-en", "UK"), ("de-de", "DE"), ("fr-fr", "FR"),
+               ("it-it", "IT"), ("es-es", "ES"), ("xa-ar", "Arabia"), ("jp-jp", "JP"),
+               ("hk-tzh", "HK"), ("tr-tr", "TR"), ("ch-de", "CH"), ("wt-wt", "Global")]
+# Fewer regions by default: hammering the free search engine gets us rate-limited.
 REGIONS = [("us-en", "US"), ("uk-en", "UK"), ("de-de", "DE"), ("fr-fr", "FR"),
-           ("it-it", "IT"), ("es-es", "ES"), ("xa-ar", "Arabia"), ("jp-jp", "JP"),
-           ("hk-tzh", "HK"), ("tr-tr", "TR"), ("ch-de", "CH"), ("wt-wt", "Global")]
+           ("it-it", "IT"), ("xa-ar", "Arabia"), ("wt-wt", "Global")]
+# Luxury retailers searched directly (site:) so we hit product pages, not blogs/forums.
+RETAIL_SITES = ["farfetch.com", "mytheresa.com", "ssense.com", "net-a-porter.com",
+                "luisaviaroma.com", "nordstrom.com", "saks.com", "harrods.com",
+                "selfridges.com", "ounass.com", "mrporter.com", "cettire.com",
+                "forzieri.com", "24s.com"]
+BACKENDS = ["auto", "brave", "yahoo"]   # ddgs engines to rotate through on failure
+PAUSE = 1.5                              # seconds between searches (+ jitter)
 
 
 def domain_of(url):
@@ -37,7 +49,27 @@ def build_queries(product):
     return qs
 
 
-def find_candidates(product, regions=None, per_query=8, limit=45, trail=None):
+def _search(DDGS, q, region, max_results, trail, label):
+    """One search with engine rotation + backoff. Returns hits list, or None if all failed."""
+    last = None
+    for n, be in enumerate(BACKENDS):
+        try:
+            return DDGS().text(q, region=region, max_results=max_results, backend=be) or []
+        except TypeError:                      # old library without `backend`
+            try:
+                return DDGS().text(q, region=region, max_results=max_results) or []
+            except Exception as e:
+                last = e
+        except Exception as e:
+            last = e
+        time.sleep(PAUSE * (n + 1))
+    if trail is not None:
+        trail.append(f"search [{label}] «{q[:40]}»: failed on all engines "
+                     f"({type(last).__name__}: {str(last)[:60]})")
+    return None
+
+
+def find_candidates(product, regions=None, per_query=8, limit=60, trail=None):
     """Return list of (url, region). Never raises: search failures are logged to trail."""
     try:
         from ddgs import DDGS
@@ -48,27 +80,33 @@ def find_candidates(product, regions=None, per_query=8, limit=45, trail=None):
             if trail is not None:
                 trail.append("search: ddgs not installed (pip install ddgs)")
             return []
-    regions = regions or REGIONS
-    seen, out = set(), []
+    base = re.sub(r"\s+", " ", " ".join(x for x in (product.brand, product.name) if x))[:100]
+    jobs = []
     for q in build_queries(product):
-        for code, label in regions:
-            if len(out) >= limit:
-                break
-            try:
-                hits = DDGS().text(q, region=code, max_results=per_query)
-            except Exception as e:
-                if trail is not None:
-                    trail.append(f"search [{label}] «{q[:40]}»: failed ({type(e).__name__})")
+        for code, label in (regions or REGIONS):
+            jobs.append((q, code, label, per_query))
+    for site in RETAIL_SITES:
+        jobs.append((f"{base} site:{site}", "wt-wt", site.split(".")[0], 3))
+    seen, out, fails = set(), [], 0
+    for q, code, label, n_max in jobs:
+        if len(out) >= limit:
+            break
+        hits = _search(DDGS, q, code, n_max, trail, label)
+        time.sleep(PAUSE + random.random())
+        if hits is None:
+            fails += 1
+            continue
+        n = 0
+        for h in hits:
+            url = h.get("href") or h.get("url") or ""
+            key = url.split("?")[0].rstrip("/")
+            if not url.startswith("http") or key in seen or blocked(url):
                 continue
-            n = 0
-            for h in hits or []:
-                url = h.get("href") or h.get("url") or ""
-                key = url.split("?")[0].rstrip("/")
-                if not url.startswith("http") or key in seen or blocked(url):
-                    continue
-                seen.add(key)
-                out.append((url, label))
-                n += 1
-            if trail is not None:
-                trail.append(f"search [{label}] «{q[:40]}»: {n} new candidate(s)")
+            seen.add(key)
+            out.append((url, label))
+            n += 1
+        if trail is not None:
+            trail.append(f"search [{label}] «{q[:40]}»: {n} new candidate(s)")
+    if trail is not None and fails:
+        trail.append(f"search: {fails} search(es) failed (rate limit?). Wait a few minutes and retry.")
     return out[:limit]
