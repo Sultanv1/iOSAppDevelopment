@@ -54,17 +54,27 @@ def _e(x):
     return _h.escape(str(x), quote=True)
 
 
-def _saving(x, ref):
+def _saving(x, ref, strict=False):
     if not ref:
         return ""
     d = ref - x.landed_sar
     pct = abs(d) / ref * 100
+    if strict and x.match != "id":
+        word = "توفّر" if d > 0 else "أغلى بـ"
+        return (f'<div class="save maybe">لو كان نفس الموديل: {word} {_n(abs(d))} ريال '
+                f'<span>({pct:.0f}%)</span></div>')
     if d > 0:
         return f'<div class="save good">توفّر {_n(d)} ريال <span>({pct:.0f}% أرخص)</span></div>'
     return f'<div class="save bad">أغلى بـ {_n(-d)} ريال <span>({pct:.0f}%)</span></div>'
 
 
-def _chips(x):
+NOTE_AR = {
+    "reference code": "رقم الموديل ما ظهر في الصفحة، تأكد أنه نفس المنتج بالضبط",
+    "same shop, another region": "نفس المتجر لمنطقة ثانية: غالبًا يشحن لمنطقته فقط، والضمان قد يختلف",
+}
+
+
+def _chips(x, strict=False):
     c = []
     c.append('<span class="chip ok">جديد ✓</span>' if x.condition == "new"
              else '<span class="chip warn">الحالة غير مذكورة، تأكد أنه جديد</span>')
@@ -72,15 +82,20 @@ def _chips(x):
         c.append('<span class="chip ok">متوفر ✓</span>')
     elif x.in_stock is None:
         c.append('<span class="chip">التوفر غير مذكور</span>')
-    c.append('<span class="chip ok">نفس المنتج (رقم مطابق)</span>' if x.match == "id"
-             else '<span class="chip warn">تطابق بالاسم، تحقق من المقاس واللون</span>')
+    if x.match == "id":
+        c.append('<span class="chip ok">نفس المنتج (رقم مطابق)</span>')
+    elif not strict:
+        c.append('<span class="chip warn">تطابق بالاسم، تحقق من المقاس واللون</span>')
     for n in x.notes:
         if n.startswith("⚠️"):
             c.append(f'<span class="chip bad">{_e(n)}</span>')
+        for k, ar in NOTE_AR.items():
+            if n.startswith(k):
+                c.append(f'<span class="chip warn">{ar}</span>')
     return "".join(c)
 
 
-def _card(x, res, best=False):
+def _card(x, res, best=False, strict=False):
     label, kind = TRUST_UI[x.trust]
     bd = x.breakdown or {}
     rows = [("سعر المنتج", bd.get("item", x.price_sar)), ("الشحن (تقدير)", bd.get("shipping", 0)),
@@ -100,8 +115,8 @@ def _card(x, res, best=False):
   <div class="row price"><div><div class="big">{_n(x.landed_sar)} <small>ريال</small></div>
   <div class="sub">الواصل لك بعد الشحن والجمارك والضريبة (تقدير)</div>
   {tf}<div class="sub">سعر المتجر: <bdi>{_n(x.price)} {_e(x.currency)}</bdi> ≈ <bdi>{_n(x.price_sar)}</bdi> ريال</div></div>
-  {_saving(x, res.reference_sar)}</div>
-  <div class="chips">{_chips(x)}</div>
+  {_saving(x, res.reference_sar, strict)}</div>
+  <div class="chips">{_chips(x, strict)}</div>
   <div class="row act"><a class="btn" href="{_e(x.url)}" target="_blank" rel="noopener">افتح صفحة المنتج ↗</a>
   <details><summary>كيف حُسب السعر؟</summary><table>{det}</table></details></div>
 </article>"""
@@ -122,7 +137,7 @@ def render_html(res):
                f'<span class="pill">عروض موثوقة: <b>{len(good)}</b></span></div></section>')
     if good:
         out.append('<h3 class="sec">من أماكن موثوقة</h3>')
-        out += [_card(x, res, best=(i == 0)) for i, x in enumerate(good)]
+        out += [_card(x, res, best=(i == 0), strict=strict) for i, x in enumerate(good)]
     else:
         hint = ""
         if s.get("search_failed", 0) >= 3:
@@ -135,7 +150,7 @@ def render_html(res):
                    f"{hint}<p>جرّب تكتب اسم البراند مع الموديل بالضبط، أو الصق رابط المنتج من موقع البراند.</p></div>")
     if other:
         out.append(f'<details class="others"><summary>عروض أخرى ({len(other)}) · غير موثّقة أو ما تأكدت أنها نفس الموديل، تحقق بنفسك</summary>'
-                   + "".join(_card(x, res) for x in other) + "</details>")
+                   + "".join(_card(x, res, strict=strict) for x in other) + "</details>")
     out.append('<p class="note">الشحن والجمارك والضريبة أرقام تقديرية. تأكد من الأصالة والمقاس واللون '
                "وسياسة الإرجاع قبل الدفع.</p>")
     log = "".join(f"<li>{_e(t)}</li>" for t in res.trail)

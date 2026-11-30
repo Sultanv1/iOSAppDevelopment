@@ -200,3 +200,26 @@ def test_other_reference_goes_to_collapsed_section_and_search_failure_hint():
     assert "من أماكن موثوقة" not in h and "عروض أخرى (1)" in h
     h2 = report.render_html(Result(Product(name="x"), [], [], None, {"checked": 5, "search_failed": 6}))
     assert "انحظر مؤقتًا" in h2
+
+
+def test_strip_tracking_and_regional_variants():
+    u = ("https://www.chopard.com/en-sa/ballpoint-pen/95013-0574.html?chprdid=AAA&gad_source=1&gclid=BBB&gbraid=C&color=white")
+    c = pipeline.strip_tracking(u)
+    assert c == "https://www.chopard.com/en-sa/ballpoint-pen/95013-0574.html?color=white"
+    v = dict(pipeline.regional_variants(c))
+    assert "https://www.chopard.com/en-us/ballpoint-pen/95013-0574.html" in v
+    assert "https://www.chopard.com/en-sa/ballpoint-pen/95013-0574.html" not in v
+    m = [u for u, _ in pipeline.regional_variants("https://www.mytheresa.com/us/en/women/x-p01")]
+    assert "https://www.mytheresa.com/de/en/women/x-p01" in m
+    s = [u for u, _ in pipeline.regional_variants("https://www.selfridges.com/GB/en/product/x_R1/")]
+    assert "https://www.selfridges.com/US/en/product/x_R1/" in s
+    assert pipeline.regional_variants("https://shop.example/p/123") == []
+
+
+def test_unconfirmed_model_shows_conditional_saving_not_green_win():
+    from pricehunter.models import Listing, Product, Result
+    L = Listing(url="https://a.example/p", domain="a.example", title="pen", price=1, currency="GBP", condition="new",
+                in_stock=True, match="name", trust="unverified", price_sar=2400, landed_sar=3100, breakdown={},
+                notes=["reference code not shown on the page; confirm it is the same model"])
+    h = report.render_html(Result(Product(name="x"), [L], [], 3400, {"has_code": True}))
+    assert "لو كان نفس الموديل: توفّر 300" in h and "save good" not in h and "رقم الموديل ما ظهر" in h

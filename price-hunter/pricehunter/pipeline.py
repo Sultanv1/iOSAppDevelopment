@@ -36,6 +36,37 @@ def _digits(s):
     return re.sub(r"\D", "", s or "")
 
 
+TRACKING = {"gclid", "gbraid", "wbraid", "fbclid", "msclkid", "chprdid", "dclid", "yclid", "mc_cid", "mc_eid"}
+VARIANT_COUNTRIES = ["us", "gb", "ae", "it", "fr", "de", "jp", "hk", "ca", "au", "intl"]
+
+
+def strip_tracking(url):
+    """Drop ad/tracking parameters (gclid, utm_*, ...) so we never forward them and pages stay clean."""
+    from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+    u = urlparse(url)
+    q = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True)
+         if k.lower() not in TRACKING and not k.lower().startswith(("utm_", "vtp", "gad_"))]
+    return urlunparse(u._replace(query=urlencode(q), fragment=""))
+
+
+def regional_variants(url):
+    """Same product page on the same shop's other country sites: /en-sa/ -> /en-us/, /us/en/ -> /de/en/ ..."""
+    from urllib.parse import urlparse, urlunparse
+    u = urlparse(url)
+    paths = []
+    m = re.match(r"^/([a-z]{2})-([a-z]{2,4})(/.*)$", u.path)
+    if m:
+        lang, cc, rest = m.groups()
+        paths = [(f"/{lang}-{c}{rest}", c) for c in VARIANT_COUNTRIES if c != cc]
+    else:
+        m = re.match(r"^/([A-Za-z]{2})/([a-z]{2})(/.*)$", u.path)
+        if m:
+            cc, lang, rest = m.groups()
+            paths = [(f"/{c.upper() if cc.isupper() else c}/{lang}{rest}", c) for c in VARIANT_COUNTRIES
+                     if c != "intl" and c != cc.lower()]
+    return [(urlunparse(u._replace(path=p, query="")), c.upper() + "*") for p, c in paths]
+
+
 def _norm(x):
     return re.sub(r"[^a-z0-9]", "", (x or "").lower())
 
@@ -152,6 +183,7 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
 
     # 1. identify the product
     if url_or_query.startswith("http"):
+        url_or_query = strip_tracking(url_or_query)
         try:
             status, html = fetch(url_or_query)
             product = extract.extract_product(html, url_or_query) if status < 400 else Product(url=url_or_query)
@@ -181,6 +213,12 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
 
     # 3. search + probe (static first, real browser only for pages that need it)
     cands = search.find_candidates(product, regions=regions, trail=trail)
+    if product.url:
+        known = {u.split("?")[0].rstrip("/") for u, _ in cands} | {product.url.split("?")[0].rstrip("/")}
+        var = [(u, r) for u, r in regional_variants(product.url) if u.rstrip("/") not in known]
+        if var:
+            log(f"{len(var)} regional version(s) of the same shop page added")
+            cands += var
     log(f"{len(cands)} relevant candidate pages to check")
     with ThreadPoolExecutor(8) as ex:
         probed = list(ex.map(_probe, [(product, u, r) for u, r in cands]))
@@ -245,6 +283,8 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
                            else "matched by name only; check colour/size/model")
         if L.trust == "unverified":
             L.notes.append("unknown seller; verify authenticity")
+        if L.region.endswith("*"):
+            L.notes.append("same shop, another region: it may ship only to that region; warranty may differ")
         kept.append(L)
     if len(kept) >= 3:
         med = statistics.median(x.price_sar for x in kept)
