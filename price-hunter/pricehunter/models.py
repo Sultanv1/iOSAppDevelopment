@@ -39,3 +39,4 @@ class Result:
     listings: list
     trail: list
     reference_sar: Optional[float] = None
+    stats: dict = field(default_factory=dict)

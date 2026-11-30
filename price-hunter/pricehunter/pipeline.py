@@ -12,7 +12,9 @@ RETAILERS = ("farfetch", "mytheresa", "net-a-porter", "ssense", "matchesfashion"
              "harrods", "selfridges", "harveynichols", "24s.com", "printemps",
              "galerieslafayette", "rinascente", "lanecrawford", "level shoes", "levelshoes",
              "ounass", "namshi", "6thstreet", "mrporter", "bergdorfgoodman", "shopbop",
-             "zalando", "kadewe", "brownsfashion", "forzieri", "cettire")
+             "zalando", "kadewe", "brownsfashion", "forzieri", "cettire", "fwrd", "yoox",
+             "thedoublef", "stylebop", "monnierfreres", "antonioli", "tessabit", "giglio",
+             "coltorti", "orientique")
 STOP = {"the", "a", "of", "and", "for", "with", "bag", "new", "buy", "women", "men", "in",
         "by", "shop", "online", "official", "store", "sale"}
 MIN_SCORE = 0.5
@@ -95,9 +97,9 @@ def _probe(args):
     return L, err, L is None
 
 
-def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, browser=False):
+def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, browser=False, trail=None):
     cfg = cfg or Config()
-    trail = []
+    trail = trail if trail is not None else []
     log = lambda m: (trail.append(m), progress(m))
 
     # 1. identify the product
@@ -197,4 +199,7 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
                 L.notes.append("⚠️ far below the other offers: likely a different item, stale price or a scam")
     kept.sort(key=lambda x: x.landed_sar)
     log(f"{len(kept)} usable offer(s) after filtering")
-    return Result(product, kept, trail, ref_sar)
+    stats = {"checked": len(cands),
+             "blocked": sum("blocked/unavailable" in t for t in trail),
+             "nojs": sum("no machine-readable" in t for t in trail)}
+    return Result(product, kept, trail, ref_sar, stats)

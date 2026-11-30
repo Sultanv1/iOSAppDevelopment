@@ -4,7 +4,10 @@
 
 كل شيء مجاني وبدون مفاتيح: `ddgs` (بحث DuckDuckGo) + `requests` + `beautifulsoup4` + أسعار الصرف من frankfurter.dev و open.er-api.com.
 
-## التشغيل (أسهل طريقة بدون جهاز: GitHub Codespaces المجاني)
+## التشغيل على الماك (الأسهل)
+انقر مرتين على الملف `start.command` (أول مرة: كليك يمين ← فتح). يفتح المتصفح تلقائيًا. للإيقاف: Control+C أو أغلق نافذة Terminal.
+
+## التشغيل (بديل: GitHub Codespaces)
     pip install -r requirements.txt
     python -m pricehunter "https://رابط-المنتج"            # سطر أوامر
     python -m pricehunter "Gucci GG Marmont Mini" --tax-free --out report.md
