@@ -290,6 +290,8 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
                            else "matched by name only; check colour/size/model")
         if L.trust == "unverified":
             L.notes.append("unknown seller; verify authenticity")
+        if L.currency in ("USD", "CAD", "AUD") and reg != "SA":
+            L.notes.append("price excludes local sales tax added at checkout; it can erase a small saving")
         if L.region.endswith("*"):
             L.notes.append("same shop, another region: it may ship only to that region; warranty may differ")
         kept.append(L)

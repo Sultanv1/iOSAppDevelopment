@@ -71,6 +71,7 @@ def _saving(x, ref, strict=False):
 NOTE_AR = {
     "reference code": "رقم الموديل ما ظهر في الصفحة، تأكد أنه نفس المنتج بالضبط",
     "price read from": "السعر مقروء من نص الصفحة، تأكد منه عند الدفع",
+    "price excludes local sales tax": "السعر لا يشمل ضريبة المبيعات المحلية (تُضاف عند الدفع وقد تلغي التوفير)",
     "same shop, another region": "نفس المتجر لمنطقة ثانية: غالبًا يشحن لمنطقته فقط، والضمان قد يختلف",
 }
 
@@ -127,15 +128,21 @@ def _card(x, res, best=False, strict=False):
 
 
 def split(res):
-    """(good, other, strict): good = trusted offers (and exact-code matches when we have a model number)."""
+    """(good, abroad, other, strict).
+    good   = trusted, exact-model offers you can order for a Saudi address;
+    abroad = the same shop's page for another country (ships only there: needs a forwarder);
+    other  = unverified sellers or unconfirmed model."""
     strict = bool((res.stats or {}).get("has_code"))
-    good = [x for x in res.listings if x.trust != "unverified" and (x.match == "id" or not strict)]
-    return good, [x for x in res.listings if x not in good], strict
+    exact = [x for x in res.listings if x.trust != "unverified" and (x.match == "id" or not strict)]
+    abroad = [x for x in exact if x.region.endswith("*")]
+    good = [x for x in exact if not x.region.endswith("*")]
+    other = [x for x in res.listings if x not in exact]
+    return good, abroad, other, strict
 
 
 def best_of(res):
-    good, other, _ = split(res)
-    return (good or [None])[0]
+    good, _abroad, _other, _ = split(res)
+    return good[0] if good else None
 
 
 def whatsapp_text(res):
@@ -145,8 +152,16 @@ def whatsapp_text(res):
     name = f"{p.brand} {p.name}".strip()
     L = [f"🛍️ {name}"]
     if not b:
-        L.append("ما لقيت عرض موثوق ومطابق أرخص من السعر المحلي حتى الحين." if res.reference_sar
-                 else "ما لقيت عرض موثوق ومطابق حتى الحين.")
+        _g, abroad, _o, _s = split(res)
+        if abroad:
+            a = abroad[0]
+            L.append("ما في عرض مباشر يشحن لعنوان سعودي.")
+            L.append(f"أرخص سعر من موقع البراند الرسمي في دولة ثانية: {a.domain}، الواصل تقديريًا "
+                     f"{_n(a.landed_sar)} ريال، ويحتاج شركة شحن وسيطة.")
+            L.append(f"🔗 {a.url}")
+        else:
+            L.append("ما لقيت عرض موثوق ومطابق أرخص من السعر المحلي حتى الحين." if res.reference_sar
+                     else "ما لقيت عرض موثوق ومطابق حتى الحين.")
         return "\n".join(L)
     L.append(f"✅ أفضل عرض: {b.domain} ({TRUST_UI[b.trust][0]})")
     L.append(f"💰 السعر الواصل لك: {_n(b.landed_sar)} ريال (شامل الشحن والجمارك والضريبة، تقدير)")
@@ -177,7 +192,7 @@ def _change_banner(res, prev):
 
 def render_html(res, prev=None):
     p = res.product
-    good, other, strict = split(res)
+    good, abroad, other, strict = split(res)
     s = res.stats or {}
     out = []
     head = _e(f"{p.brand} {p.name}".strip())
@@ -190,7 +205,7 @@ def render_html(res, prev=None):
     if good:
         out.append('<h3 class="sec">من أماكن موثوقة</h3>')
         out += [_card(x, res, best=(i == 0), strict=strict) for i, x in enumerate(good)]
-    else:
+    elif not abroad:
         hint = ""
         if s.get("search_failed", 0) >= 3:
             hint = (f'<p>محرك البحث نفسه انحظر مؤقتًا ({s["search_failed"]} عملية بحث فشلت). غالبًا بسبب كثرة '
@@ -204,6 +219,12 @@ def render_html(res, prev=None):
                     "بجافاسكربت. جرّب خيار «متصفح كامل» في الخيارات المتقدمة.</p>")
         out.append('<div class="empty"><div class="emoji">🔍</div><h3>ما لقيت عرض مطابق من مكان موثوق</h3>'
                    f"{hint}<p>جرّب تكتب اسم البراند مع الموديل بالضبط، أو الصق رابط المنتج من موقع البراند.</p></div>")
+    if abroad:
+        if not good:
+            out.append('<div class="chg same">ما في عرض مباشر يشحن لعنوان سعودي. الأسعار تحت من مواقع البراند '
+                       "الرسمية لدول ثانية، وتحتاج شركة شحن وسيطة بعنوان في تلك الدولة.</div>")
+        out.append('<h3 class="sec">من موقع البراند الرسمي في دول ثانية · تحتاج شحن وسيط</h3>')
+        out += [_card(x, res, strict=strict) for x in abroad]
     if other:
         out.append(f'<details class="others"><summary>عروض أخرى ({len(other)}) · غير موثّقة أو ما تأكدت أنها نفس الموديل، تحقق بنفسك</summary>'
                    + "".join(_card(x, res, strict=strict) for x in other) + "</details>")

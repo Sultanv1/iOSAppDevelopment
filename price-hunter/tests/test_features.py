@@ -139,3 +139,31 @@ def test_no_results_is_not_counted_as_a_failure(monkeypatch):
     trail = []
     search.find_candidates(Product(brand="X", name="Y pen", sku="95013-0574"), regions=[("us-en", "US")], trail=trail)
     assert not any("failed" in t for t in trail)
+
+
+def test_other_country_official_pages_are_separate_from_direct_offers():
+    direct = _listing(region="Global", landed_sar=3700)
+    abroad = _listing(url="https://www.chopard.com/en-ca/x", domain="chopard.com", region="CA*", landed_sar=3379,
+                      trust="official", notes=["same shop, another region: it may ship only to that region"])
+    res = Result(Product(brand="Chopard", name="pen"), [abroad, direct], [], 3640, {"has_code": True})
+    good, ab, other, strict = report.split(res)
+    assert good == [direct] and ab == [abroad] and other == []
+    h = report.render_html(res)
+    assert "تحتاج شحن وسيط" in h and h.count("الأفضل سعرًا") == 1
+    # only abroad offers: no 'best' ribbon, clear explanation, WhatsApp says a forwarder is needed
+    only = Result(Product(brand="Chopard", name="pen"), [abroad], [], 3640, {"has_code": True})
+    h2 = report.render_html(only)
+    assert "الأفضل سعرًا" not in h2 and "ما في عرض مباشر" in h2
+    assert "شركة شحن وسيطة" in report.whatsapp_text(only)
+    assert report.best_of(only) is None
+
+
+def test_usd_cad_prices_get_a_sales_tax_warning(monkeypatch):
+    html = ('<html><title>Chopard pen 95013-0574</title><body>Chopard pen 95013-0574 CAD 995.00 shop</body></html>')
+    monkeypatch.setattr(pipeline, "fetch", lambda u, timeout=12: (200, html))
+    monkeypatch.setattr(pipeline.fx, "rate_to_sar", lambda c: (2.63, "t"))
+    monkeypatch.setattr(search, "find_candidates", lambda p, regions=None, trail=None: [("https://www.chopard.com/en-ca/p/95013-0574.html", "CA*")])
+    res = pipeline.run("Chopard pen 95013-0574", progress=lambda m: None)
+    L = res.listings[0]
+    assert L.currency == "CAD" and any("sales tax" in n for n in L.notes) and any("another region" in n for n in L.notes)
+    assert "ضريبة المبيعات" in report.render_html(res)
