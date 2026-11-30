@@ -9,7 +9,10 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
 
 class Renderer:
     def __enter__(self):
-        from playwright.sync_api import sync_playwright
+        try:                       # optional drop-in with fewer bot tells: pip install patchright
+            from patchright.sync_api import sync_playwright
+        except ImportError:
+            from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         kw = {"headless": True, "args": ["--disable-blink-features=AutomationControlled"]}
         exe = os.environ.get("PH_CHROME")

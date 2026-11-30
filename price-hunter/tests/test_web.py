@@ -46,3 +46,39 @@ def test_job_flow_over_http(monkeypatch):
         time.sleep(0.1)
     srv.shutdown()
     assert j["done"] and "farfetch.com" in j["html"]
+
+
+def test_parse_lines_and_config():
+    from pricehunter import web
+    items = web.parse_lines("https://a.com/p | 3400\nGucci bag\n\nChopard pen | abc", 20000)
+    assert items == [("https://a.com/p", 3400.0), ("Gucci bag", 20000), ("Chopard pen | abc", 20000)]
+    cfg = web.build_config({"ship": ["95"], "fee": ["12"], "duty": ["0"], "vat": ["15"], "tf": ["on"]})
+    assert cfg.ship_override == 95 and cfg.fee == 12 and cfg.duty == 0 and cfg.vat_sa == 0.15 and cfg.tax_free
+    d = web.build_config({})
+    assert d.ship_override is None and d.fee == 0 and d.duty == 0.05
+
+
+def test_batch_job_runs_every_line_and_records_history(monkeypatch):
+    from pricehunter import history
+    seen = []
+
+    def fake_run(q, cfg, progress=None, ref_sar=None, browser=False, trail=None):
+        seen.append((q, ref_sar, cfg.fee))
+        trail.append(f"search [US] «{q}»: 1 new candidate(s)")
+        return sample()
+    monkeypatch.setattr(pipeline, "run", fake_run)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), web.H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    body = urllib.parse.urlencode({"q": "pen one | 3400\npen two", "ref": "100", "fee": "10"}).encode()
+    jid = json.load(urllib.request.urlopen(urllib.request.Request(base + "/start", body)))["id"]
+    for _ in range(80):
+        j = json.load(urllib.request.urlopen(f"{base}/job/{jid}"))
+        if j["done"]:
+            break
+        time.sleep(0.1)
+    hist = json.load(urllib.request.urlopen(base + "/history"))
+    srv.shutdown()
+    assert seen == [("pen one", 3400.0, 10.0), ("pen two", 100.0, 10.0)] and j["n"] == 2
+    assert j["html"].count("farfetch.com") >= 2 and "<hr>" in j["html"]
+    assert {h["q"] for h in hist} == {"pen one", "pen two"}

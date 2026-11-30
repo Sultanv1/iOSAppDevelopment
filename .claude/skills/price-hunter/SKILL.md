@@ -16,7 +16,11 @@ worldwide, convert to SAR, add import costs, and rank. Answer in Arabic (Gulf di
    per retailer: Net-a-Porter, Mytheresa, Farfetch, SSENSE, LuisaViaRoma, Harrods, Selfridges, Harvey Nichols,
    Saks, Neiman Marcus, Nordstrom, Cettire, Italist, Giglio, Antonioli, Level Shoes, Ounass, 24S, the brand's own
    regional sites (US/UK/IT/FR/AE/JP). Also look for end-of-season SALE prices and outlet boutiques.
-4. **Verify each candidate page** (fetch it): in stock, NEW (not pre-owned), same variant, price + currency, and
+4. **Verify each candidate page** (fetch it). Tools, in order: the TinyFish `fetch_content` connector if connected
+   (real browser, about $0.001 per URL, 10 URLs per call; tested 2026-11-30: worked on Selfridges, returned
+   `bot_blocked` on Net-a-Porter and Harrods), then the `web-fetch` agent. If every fetch is blocked, say the price is
+   an unverified search snippet. Never rank from snippets alone: a Selfridges listing looked cheapest ($3,805) but its
+   page said out of stock and not deliverable internationally. Check: in stock, NEW (not pre-owned), same variant, price + currency, and
    whether the shown price includes VAT and whether the shop ships to Saudi (and duties are prepaid/DDP or not).
 5. **Compute landed cost** with `python -m pricehunter.calc <price> <CUR> --region <EU|UK|US|AE|TR|JP|ASIA|CH|SA>
    --ref-sar <saudi price> [--rate <SAR per unit>]` (run from `price-hunter/`). It prints the conservative figure

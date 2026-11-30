@@ -4,6 +4,8 @@ import re
 import time
 from urllib.parse import urlparse
 
+from . import cache
+
 # Resale / second-hand / marketplaces: excluded because the goal is NEW items from shops.
 BLOCKED = (
     "ebay.", "vestiairecollective.", "therealreal.", "poshmark.", "depop.", "vinted.",
@@ -28,7 +30,9 @@ RETAIL_SITES = ["farfetch.com", "mytheresa.com", "ssense.com", "net-a-porter.com
                 "selfridges.com", "ounass.com", "mrporter.com", "cettire.com",
                 "forzieri.com", "24s.com"]
 BACKENDS = ["auto", "brave", "yahoo"]   # ddgs engines to rotate through on failure
-PAUSE = 1.5                              # seconds between searches (+ jitter)
+PAUSE = 0.8                              # minimum seconds between uncached searches (adapts upward)
+GENERIC_IF_BELOW = 12                    # run broad name searches only if precise ones found fewer
+PRECISE_REGIONS = [("wt-wt", "Global"), ("us-en", "US"), ("uk-en", "UK"), ("xa-ar", "Arabia")]
 
 
 def domain_of(url):
@@ -73,23 +77,47 @@ def build_queries(product):
 
 
 def _search(DDGS, q, region, max_results, trail, label):
-    """One search with engine rotation + backoff. Returns hits list, or None if all failed."""
+    """One search with disk cache, engine rotation and backoff. Returns (hits | None, from_cache)."""
+    key = f"search:{q}|{region}|{max_results}"
+    hit = cache.get(key, 6 * 3600)
+    if hit:
+        return hit, True
     last = None
     for n, be in enumerate(BACKENDS):
         try:
-            return DDGS().text(q, region=region, max_results=max_results, backend=be) or []
-        except TypeError:                      # old library without `backend`
             try:
-                return DDGS().text(q, region=region, max_results=max_results) or []
-            except Exception as e:
-                last = e
+                hits = DDGS().text(q, region=region, max_results=max_results, backend=be)
+            except TypeError:                  # old library without `backend`
+                hits = DDGS().text(q, region=region, max_results=max_results)
+            hits = list(hits or [])
+            if hits:
+                cache.set(key, hits)
+            return hits, False
         except Exception as e:
             last = e
-        time.sleep(PAUSE * (n + 1))
+            time.sleep(PAUSE * (n + 1))
     if trail is not None:
         trail.append(f"search [{label}] «{q[:40]}»: failed on all engines "
                      f"({type(last).__name__}: {str(last)[:60]})")
-    return None
+    return None, False
+
+
+def _job_groups(product, regions, per_query):
+    """Most precise searches first; the broad name searches only run if those found too little."""
+    base = re.sub(r"\s+", " ", " ".join(x for x in (product.brand, product.name) if x))[:100]
+    slug = re.sub(r"[^a-z0-9]", "", (product.brand or "").lower())
+    qs = build_queries(product)
+    precise, sites, generic = [], [], []
+    if slug:                                          # the brand's own site first: most reliable
+        precise.append((f"{product.sku or base} site:{slug}.com", "wt-wt", f"{slug} (official)", 6))
+    for q in qs[:-1]:                                 # gtin / reference-code queries
+        for code, label in PRECISE_REGIONS:
+            precise.append((q, code, label, per_query))
+    for site in RETAIL_SITES:
+        sites.append((f"{base} site:{site}", "wt-wt", site.split(".")[0], 3))
+    for code, label in (regions or REGIONS):
+        generic.append((qs[-1], code, label, per_query))
+    return precise, sites, generic
 
 
 def find_candidates(product, regions=None, per_query=8, limit=60, trail=None):
@@ -103,36 +131,38 @@ def find_candidates(product, regions=None, per_query=8, limit=60, trail=None):
             if trail is not None:
                 trail.append("search: ddgs not installed (pip install ddgs)")
             return []
-    base = re.sub(r"\s+", " ", " ".join(x for x in (product.brand, product.name) if x))[:100]
-    jobs = []
-    slug = re.sub(r"[^a-z0-9]", "", (product.brand or "").lower())
-    if slug:                                          # the brand's own site first: most reliable
-        jobs.append((f"{product.sku or base} site:{slug}.com", "wt-wt", f"{slug} (official)", 6))
-    for q in build_queries(product):
-        for code, label in (regions or REGIONS):
-            jobs.append((q, code, label, per_query))
-    for site in RETAIL_SITES:
-        jobs.append((f"{base} site:{site}", "wt-wt", site.split(".")[0], 3))
-    seen, out, fails = set(), [], 0
-    for q, code, label, n_max in jobs:
-        if len(out) >= limit:
+    groups = _job_groups(product, regions, per_query)
+    has_precise = bool(product.sku or product.gtin)
+    seen, out, fails, pace = set(), [], 0, PAUSE
+    for gi, group in enumerate(groups):
+        if gi == 2 and has_precise and len(out) >= GENERIC_IF_BELOW:
+            if trail is not None:
+                trail.append(f"search: {len(out)} precise candidates found, skipping broad name searches")
             break
-        hits = _search(DDGS, q, code, n_max, trail, label)
-        time.sleep(PAUSE + random.random())
-        if hits is None:
-            fails += 1
-            continue
-        n = 0
-        for h in hits:
-            url = h.get("href") or h.get("url") or ""
-            key = url.split("?")[0].rstrip("/")
-            if not url.startswith("http") or key in seen or blocked(url) or not relevant(product, h):
+        for q, code, label, n_max in group:
+            if len(out) >= limit:
+                break
+            hits, cached = _search(DDGS, q, code, n_max, trail, label)
+            if hits is None:
+                fails += 1
+                pace = min(pace * 2, 8) if pace else 0      # back off when the engine pushes back
+            elif not cached:
+                pace = max(PAUSE, pace * 0.8)               # recover slowly
+            if not cached:
+                time.sleep(pace + random.random() * 0.5 * bool(pace))
+            if hits is None:
                 continue
-            seen.add(key)
-            out.append((url, label))
-            n += 1
-        if trail is not None:
-            trail.append(f"search [{label}] «{q[:40]}»: {n} new candidate(s)")
+            n = 0
+            for h in hits:
+                url = h.get("href") or h.get("url") or ""
+                key = url.split("?")[0].rstrip("/")
+                if not url.startswith("http") or key in seen or blocked(url) or not relevant(product, h):
+                    continue
+                seen.add(key)
+                out.append((url, label))
+                n += 1
+            if trail is not None:
+                trail.append(f"search [{label}] «{q[:40]}»: {n} new candidate(s)" + (" (cached)" if cached else ""))
     if trail is not None and fails:
         trail.append(f"search: {fails} search(es) failed (rate limit?). Wait a few minutes and retry.")
     return out[:limit]

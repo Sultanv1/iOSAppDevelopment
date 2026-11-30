@@ -156,9 +156,12 @@ def _listing(product, url, region, html):
     if not o:
         return None, f"{dom}: no machine-readable price (JS-rendered or no markup)"
     kind, score = _match(product, info, url)
+    stock = extract.stock_of(o)
+    if stock is not True and extract.text_says_unavailable(info["text"][:8000]):
+        stock = False                      # price shown, but the page says unavailable / not deliverable
     return Listing(url=url, domain=dom, title=info["title"][:140], price=o["price"],
                    currency=o["currency"], condition=extract.condition_of(o, info["title"], url),
-                   in_stock=extract.stock_of(o), match=kind, score=score, region=region,
+                   in_stock=stock, match=kind, score=score, region=region,
                    trust=_trust(dom, product.brand)), None
 
 
@@ -271,6 +274,8 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
         L.price_sar = L.price * rate
         reg = region_of(L.domain, L.currency)
         L.landed_sar, L.breakdown = landed_cost(L.price_sar, reg, cfg)
+        if cfg.fee:
+            L.client_sar = L.landed_sar * (1 + cfg.fee / 100)
         if reg in cfg.foreign_vat and not cfg.tax_free:
             L.landed_tf_sar = landed_cost(L.price_sar, reg, dataclasses.replace(cfg, tax_free=True))[0]
         if L.condition == "unknown":

@@ -156,6 +156,18 @@ def condition_of(offer, title, url):
     return "unknown"
 
 
+UNAVAILABLE = re.compile(
+    r"currently unavailable|this product is (now )?(currently )?(out of stock|unavailable)|"
+    r"this item is (currently )?(sold out|out of stock|unavailable)|item is no longer available|"
+    r"sorry, this product is|unavailable for (international|united states|saudi)[a-z ]{0,20}delivery|"
+    r"we don.t ship to your|cannot be shipped to", re.I)
+
+
+def text_says_unavailable(text):
+    """Pages often keep showing a price while saying the item is out of stock / can't ship to you."""
+    return bool(UNAVAILABLE.search(text or ""))
+
+
 def stock_of(offer):
     a = (offer or {}).get("availability", "")
     if not a:

@@ -1,5 +1,7 @@
 import requests
 
+from . import cache
+
 HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
@@ -7,11 +9,11 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 MAX_BYTES = 2_500_000
+PAGE_TTL = 2 * 3600
 
 
-def fetch(url, timeout=12):
-    """Return (status_code, html). Uses curl_cffi (real-browser TLS fingerprint) when installed,
-    which gets past many 403 blocks; falls back to plain requests."""
+def _fetch(url, timeout):
+    """Uses curl_cffi (real-browser TLS fingerprint) when installed: gets past many 403 blocks."""
     try:
         from curl_cffi import requests as cr
         r = cr.get(url, impersonate="chrome", timeout=timeout)
@@ -25,5 +27,15 @@ def fetch(url, timeout=12):
         size += len(c)
         if size > MAX_BYTES:
             break
-    enc = r.encoding or "utf-8"
-    return r.status_code, b"".join(chunks).decode(enc, errors="replace")
+    return r.status_code, b"".join(chunks).decode(r.encoding or "utf-8", errors="replace")
+
+
+def fetch(url, timeout=12, ttl=PAGE_TTL):
+    """Return (status_code, html); successful pages are cached for `ttl` seconds."""
+    hit = cache.get("page:" + url, ttl)
+    if hit:
+        return hit[0], hit[1]
+    status, html = _fetch(url, timeout)
+    if status < 400:
+        cache.set("page:" + url, [status, html])
+    return status, html

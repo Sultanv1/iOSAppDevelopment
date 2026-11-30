@@ -1,5 +1,6 @@
 """Landed-cost estimate for importing into Saudi Arabia. ALL numbers are editable estimates."""
 from dataclasses import dataclass, field
+from typing import Optional
 
 TLD_REGION = {
     "uk": "UK", "de": "EU", "fr": "EU", "it": "EU", "es": "EU", "nl": "EU", "be": "EU",
@@ -24,6 +25,8 @@ class Config:
     foreign_vat: dict = field(default_factory=lambda: {
         "EU": 0.20, "UK": 0.20, "AE": 0.05, "TR": 0.20, "JP": 0.10, "CH": 0.081})
     tax_free: bool = False      # assume the store deducts its local VAT for export
+    ship_override: Optional[float] = None   # your real forwarder cost (SAR), replaces the regional guess
+    fee: float = 0.0            # your commission, % on top of the landed cost (client price)
 
 
 def region_of(domain, currency):
@@ -39,7 +42,7 @@ def landed_cost(price_sar, region, cfg=None):
     item = price_sar
     if cfg.tax_free:
         item = price_sar / (1 + cfg.foreign_vat.get(region, 0.0))
-    ship = cfg.shipping.get(region, cfg.shipping["OTHER"])
+    ship = cfg.ship_override if cfg.ship_override is not None else cfg.shipping.get(region, cfg.shipping["OTHER"])
     cif = item + ship
     duty = cif * cfg.duty
     vat = (cif + duty) * cfg.vat_sa
