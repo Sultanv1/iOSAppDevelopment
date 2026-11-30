@@ -25,7 +25,7 @@ def test_html_puts_trusted_first_and_escapes():
 
 def test_html_empty_state_has_hint():
     r = Result(Product(name="x"), [], [], None, {"checked": 5, "blocked": 3, "nojs": 2})
-    assert "ما لقيت عرض من مكان موثوق" in report.render_html(r) and "متصفح كامل" in report.render_html(r)
+    assert "ما لقيت عرض مطابق من مكان موثوق" in report.render_html(r) and "متصفح كامل" in report.render_html(r)
 
 
 def test_job_flow_over_http(monkeypatch):

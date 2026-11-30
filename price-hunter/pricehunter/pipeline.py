@@ -36,6 +36,44 @@ def _digits(s):
     return re.sub(r"\D", "", s or "")
 
 
+def _norm(x):
+    return re.sub(r"[^a-z0-9]", "", (x or "").lower())
+
+
+def find_codes(*texts):
+    """Model/reference codes (e.g. 95013-0574, GG-123456): have >=4 digits, not a bare year."""
+    out = []
+    for t in texts:
+        for c in re.findall(r"[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*", t or ""):
+            d = sum(ch.isdigit() for ch in c)
+            if d >= 4 and not re.fullmatch(r"(19|20)\d\d", c) and len(_norm(c)) >= 6 and c not in out:
+                out.append(c)
+    return out
+
+
+def enrich(product):
+    """Clean page-title noise, recover brand and reference code from title/URL."""
+    from urllib.parse import urlparse
+    n = product.name or ""
+    url_slug = urlparse(product.url).path.rsplit("/", 1)[-1] if product.url else ""
+    if not product.sku:
+        codes = find_codes(product.sku, n, url_slug)
+        if codes:
+            product.sku = codes[0]
+    if not product.brand:
+        m = re.search(r"\|\s*([A-Za-z][A-Za-z' .&-]{1,30}?)\s*[®™]", n)
+        if m:
+            product.brand = m.group(1).strip()
+        elif product.url:
+            parts = urlparse(product.url).netloc.lower().split(".")
+            label = parts[-2] if len(parts) >= 2 else ""
+            if len(label) > 3 and label in re.sub(r"[^a-z]", "", n.lower()):
+                product.brand = label.title()
+    n = re.split(r"\s[|–—]\s|\s-\s", n)[0]
+    product.name = re.sub(r"[®™]", "", n).strip() or product.name
+    return product
+
+
 def _conflicts(want, got):
     for g in CONFLICT_GROUPS:
         w, o = want & g, got & g
@@ -52,13 +90,21 @@ def _match(product, info, url):
     sku = product.sku.strip().lower()
     if sku and len(sku) >= 5 and sku in text:
         return "id", 1.0
+    codes = find_codes(product.sku, product.name)
+    page_norm = _norm(text[:80000])
+    if any(_norm(c) in page_norm for c in codes):
+        return "id", 1.0
     want = _tokens(product.brand + " " + product.name)
+    want = {t for t in want if not any(t in _norm(c) for c in codes)}   # codes are judged above
     got = _tokens(info["title"] + " " + url)
     if not want:
         return "name", 0.0
     if _conflicts(want, got):
         return "name", 0.0
-    return "name", len(want & got) / len(want)
+    score = len(want & got) / len(want)
+    if codes:                      # the page never shows our reference: probably another model
+        score = min(score, MIN_SCORE)
+    return "name", score
 
 
 def _trust(domain, brand):
@@ -117,6 +163,7 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
     else:
         product = Product(name=url_or_query)
         log(f"text query: '{url_or_query}'")
+    enrich(product)
     if not (product.name or product.sku or product.gtin):
         log("could not identify the product; give a clearer link or type its name/model")
         return Result(product, [], trail)
@@ -193,7 +240,9 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
         if L.in_stock is None:
             L.notes.append("stock not stated")
         if L.match == "name":
-            L.notes.append("matched by name only; check colour/size/model")
+            L.notes.append("reference code not shown on the page; confirm it is the same model"
+                           if find_codes(product.sku, product.name)
+                           else "matched by name only; check colour/size/model")
         if L.trust == "unverified":
             L.notes.append("unknown seller; verify authenticity")
         kept.append(L)
@@ -206,5 +255,7 @@ def run(url_or_query, cfg=None, regions=None, progress=print, ref_sar=None, brow
     log(f"{len(kept)} usable offer(s) after filtering")
     stats = {"checked": len(cands),
              "blocked": sum("blocked/unavailable" in t for t in trail),
-             "nojs": sum("no machine-readable" in t for t in trail)}
+             "nojs": sum("no machine-readable" in t for t in trail),
+             "search_failed": sum("failed on all engines" in t for t in trail),
+             "has_code": bool(find_codes(product.sku, product.name))}
     return Result(product, kept, trail, ref_sar, stats)

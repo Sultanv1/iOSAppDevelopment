@@ -170,3 +170,33 @@ def test_tax_free_scenario_is_cheaper_and_calc_cli(capsys):
     calc.main(["3800", "EUR", "--region", "EU", "--rate", "4.4", "--ref-sar", "20000"])
     out = capsys.readouterr().out
     assert "Landed (store deducts" in out and "in your favour" in out
+
+
+def test_enrich_pulls_code_brand_and_clean_name_from_noisy_title():
+    from pricehunter.models import Product
+    p = Product(url="https://www.chopard.com/en-intl/ballpoint-pen/95013-0574.html",
+                name="ICE CUBE BALLPOINT PEN | Chopard® Luxury Accessories 95013-0574")
+    pipeline.enrich(p)
+    assert p.sku == "95013-0574" and p.brand == "Chopard" and p.name == "ICE CUBE BALLPOINT PEN"
+
+
+def test_reference_code_is_decisive():
+    from pricehunter.models import Product
+    p = pipeline.enrich(Product(brand="Chopard", name="Ice Cube ballpoint pen 95013-0574"))
+    right = {"title": "Chopard Ice Cube Ballpoint Pen", "text": "ref 95013-0574", "gtin": ""}
+    wrong = {"title": "Chopard Ice Cube Ballpoint Pen Black", "text": "ref 95013-0560", "gtin": ""}
+    assert pipeline._match(p, right, "https://x/a") == ("id", 1.0)
+    kind, score = pipeline._match(p, wrong, "https://x/b")
+    assert kind == "name" and score <= pipeline.MIN_SCORE
+    assert pipeline.find_codes("iOS 10 and 2024 collection") == []
+
+
+def test_other_reference_goes_to_collapsed_section_and_search_failure_hint():
+    from pricehunter.models import Listing, Product, Result
+    wrong = Listing(url="https://www.harrods.com/p", domain="harrods.com", title="Chopard pen", price=564, currency="GBP",
+                    condition="new", in_stock=True, match="name", score=0.5, trust="retailer",
+                    price_sar=2900, landed_sar=3100, breakdown={}, notes=["reference code not shown on the page"])
+    h = report.render_html(Result(Product(name="x"), [wrong], [], 3400, {"checked": 5, "has_code": True}))
+    assert "من أماكن موثوقة" not in h and "عروض أخرى (1)" in h
+    h2 = report.render_html(Result(Product(name="x"), [], [], None, {"checked": 5, "search_failed": 6}))
+    assert "انحظر مؤقتًا" in h2

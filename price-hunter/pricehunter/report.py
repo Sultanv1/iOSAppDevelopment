@@ -109,9 +109,10 @@ def _card(x, res, best=False):
 
 def render_html(res):
     p = res.product
-    good = [x for x in res.listings if x.trust != "unverified"]
-    other = [x for x in res.listings if x.trust == "unverified"]
     s = res.stats or {}
+    strict = s.get("has_code")      # with a model number, only an exact-code match counts as "the same item"
+    good = [x for x in res.listings if x.trust != "unverified" and (x.match == "id" or not strict)]
+    other = [x for x in res.listings if x not in good]
     out = []
     head = _e(f"{p.brand} {p.name}".strip())
     ref = f'<span class="pill">سعره عندنا: <b>{_n(res.reference_sar)} ريال</b></span>' if res.reference_sar else \
@@ -124,13 +125,16 @@ def render_html(res):
         out += [_card(x, res, best=(i == 0)) for i, x in enumerate(good)]
     else:
         hint = ""
-        if s.get("blocked") or s.get("nojs"):
+        if s.get("search_failed", 0) >= 3:
+            hint = (f'<p>محرك البحث نفسه انحظر مؤقتًا ({s["search_failed"]} عملية بحث فشلت). غالبًا بسبب كثرة '
+                    "المحاولات المتتالية. انتظر 10 دقائق وجرّب مرة وحدة بس.</p>")
+        elif s.get("blocked") or s.get("nojs"):
             hint = (f'<p>{s.get("blocked", 0)} صفحة رفضت الأداة و{s.get("nojs", 0)} صفحة تعرض السعر '
                     "بجافاسكربت. جرّب خيار «متصفح كامل» في الخيارات المتقدمة.</p>")
-        out.append('<div class="empty"><div class="emoji">🔍</div><h3>ما لقيت عرض من مكان موثوق</h3>'
+        out.append('<div class="empty"><div class="emoji">🔍</div><h3>ما لقيت عرض مطابق من مكان موثوق</h3>'
                    f"{hint}<p>جرّب تكتب اسم البراند مع الموديل بالضبط، أو الصق رابط المنتج من موقع البراند.</p></div>")
     if other:
-        out.append(f'<details class="others"><summary>عروض من مواقع غير موثّقة ({len(other)}) · تحقق بنفسك</summary>'
+        out.append(f'<details class="others"><summary>عروض أخرى ({len(other)}) · غير موثّقة أو ما تأكدت أنها نفس الموديل، تحقق بنفسك</summary>'
                    + "".join(_card(x, res) for x in other) + "</details>")
     out.append('<p class="note">الشحن والجمارك والضريبة أرقام تقديرية. تأكد من الأصالة والمقاس واللون '
                "وسياسة الإرجاع قبل الدفع.</p>")

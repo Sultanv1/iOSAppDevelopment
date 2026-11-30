@@ -49,6 +49,9 @@ def relevant(product, hit):
     if not want:
         return True
     text = f"{hit.get('title', '')} {hit.get('body', '')} {hit.get('href', '')}"
+    sku = re.sub(r"[^a-z0-9]", "", (product.sku or "").lower())
+    if len(sku) >= 6 and sku in re.sub(r"[^a-z0-9]", "", text.lower()):
+        return True                                  # the reference code is decisive
     return len(want & _tok(text)) / len(want) >= 0.4
 
 
@@ -102,6 +105,9 @@ def find_candidates(product, regions=None, per_query=8, limit=60, trail=None):
             return []
     base = re.sub(r"\s+", " ", " ".join(x for x in (product.brand, product.name) if x))[:100]
     jobs = []
+    slug = re.sub(r"[^a-z0-9]", "", (product.brand or "").lower())
+    if slug:                                          # the brand's own site first: most reliable
+        jobs.append((f"{product.sku or base} site:{slug}.com", "wt-wt", f"{slug} (official)", 6))
     for q in build_queries(product):
         for code, label in (regions or REGIONS):
             jobs.append((q, code, label, per_query))
