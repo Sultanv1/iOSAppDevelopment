@@ -39,3 +39,14 @@ worldwide, convert to SAR, add import costs, and rank. Answer in Arabic (Gulf di
   come from Tax Free, seasonal sales, and boutique resellers.
 - Check return policy, customs risk for the declared value, and that the user pays the forwarder if the shop will
   not ship to Saudi.
+
+## Checking stock (tested on dior.com, 2026-12-04)
+- `fetch_content` text lists EVERY button state a page template can show ("Order", "Find a boutique", "Notify me" with its
+  restock form) even when most are hidden. Do not infer stock from it, and do not infer it from a price being shown.
+- Use TinyFish `run_web_automation` with an observe-only goal (never click buy/sign-up, never type) and ask which controls
+  are visible and enabled. It takes 1 to 2 minutes and about 7 steps (about $0.11). If the call times out after 60s the
+  run keeps going: find it with `list_runs` (goal filter), then `wait_for_run`; never start a second one.
+- State the time of the check and that stock changes. Dior SA example: only "Notify me" visible = not purchasable now.
+- Brand sites often ship only inside their own country (dior.com/sa: "we deliver only in Saudi Arabia"), so other-country
+  brand prices are not buyable for a Saudi address without a forwarder; fragrances and nail polish are often refused as air freight.
+
