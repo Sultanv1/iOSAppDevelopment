@@ -231,11 +231,33 @@ class H(BaseHTTPRequestHandler):
         self._send(json.dumps({"id": jid}), "application/json")
 
 
+def bind_host():
+    """Private by default (this Mac only). PH_LAN=1 opens it to your Wi-Fi so a phone can use it."""
+    return "0.0.0.0" if os.environ.get("PH_LAN") else os.environ.get("PH_HOST", "127.0.0.1")
+
+
+def lan_ip():
+    """This computer's address on the local network (no packet is actually sent)."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
 def main():
     port = int(os.environ.get("PORT", 8000))
-    srv = ThreadingHTTPServer(("0.0.0.0", port), H)
+    host = bind_host()
+    srv = ThreadingHTTPServer((host, port), H)
     url = f"http://localhost:{port}"
-    print(f"\n✅ صائد الأسعار شغّال: {url}\n   لإيقافه اضغط Control + C\n")
+    print(f"\n✅ صائد الأسعار شغّال على الماك: {url}")
+    if host == "0.0.0.0":
+        ip = lan_ip()
+        print(f"📱 من الجوال (نفس الواي فاي): http://{ip}:{port}" if ip else "📱 الجوال: تعذّر معرفة عنوان الماك")
+        print("   ⚠️ أي جهاز على نفس الشبكة يقدر يفتحها: استخدمها في واي فاي البيت فقط، مو في مقهى أو مول.")
+    print("   لإيقافه اضغط Control + C\n")
     if not os.environ.get("PH_NO_OPEN"):
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:

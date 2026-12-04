@@ -82,3 +82,13 @@ def test_batch_job_runs_every_line_and_records_history(monkeypatch):
     assert seen == [("pen one", 3400.0, 10.0), ("pen two", 100.0, 10.0)] and j["n"] == 2
     assert j["html"].count("farfetch.com") >= 2 and "<hr>" in j["html"]
     assert {h["q"] for h in hist} == {"pen one", "pen two"}
+
+
+def test_private_by_default_and_phone_mode(monkeypatch):
+    monkeypatch.delenv("PH_LAN", raising=False)
+    monkeypatch.delenv("PH_HOST", raising=False)
+    assert web.bind_host() == "127.0.0.1"
+    monkeypatch.setenv("PH_LAN", "1")
+    assert web.bind_host() == "0.0.0.0"
+    ip = web.lan_ip()
+    assert ip is None or ip.count(".") == 3
